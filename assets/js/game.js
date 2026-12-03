@@ -630,9 +630,13 @@ class GameRuntime {
         <div id="game-players-list"></div>
       </div>
       <div class="game-chat panel">
+        <div class="game-emote-row">
+          <button class="btn btn-small" id="game-emote-btn">🕺 Эмоции</button>
+          <div id="game-emote-list" class="emote-list" hidden></div>
+        </div>
         <div id="game-chat-log"></div>
         <div class="game-chat-row">
-          <input id="game-chat-input" type="text" placeholder="Написать в чат… (Enter)" maxlength="180">
+          <input id="game-chat-input" type="text" placeholder="Чат… или /e танец" maxlength="180">
           <button class="btn btn-small" id="game-chat-send">➤</button>
         </div>
       </div>
@@ -669,7 +673,58 @@ class GameRuntime {
       e.stopPropagation();
       if (e.key === 'Enter') send();
     });
+
+    /* эмоции */
+    this._emoteListEl = U.$('#game-emote-list', hud);
+    U.$('#game-emote-btn', hud).addEventListener('click', () => {
+      const hidden = this._emoteListEl.hidden;
+      this._emoteListEl.hidden = !hidden;
+      if (hidden) this._renderEmoteList();
+    });
+    this._emoteCache = {};
     this._renderOutput();
+  }
+
+  _getEmotePlayer(moves) {
+    const key = (moves || []).join(',');
+    if (!this._emoteCache[key]) this._emoteCache[key] = new EmotePlayer(moves);
+    return this._emoteCache[key];
+  }
+
+  _renderEmoteList() {
+    const list = (typeof Shop !== 'undefined') ? Shop.ownedEmotes() : [];
+    if (!list.length) {
+      this._emoteListEl.innerHTML = '<div class="muted small">Эмоций нет — купи в магазине 🛒</div>';
+      return;
+    }
+    this._emoteListEl.innerHTML = '';
+    for (const em of list) {
+      const b = U.el('button', { class: 'emote-chip', text: em.emoji + ' ' + em.name });
+      b.addEventListener('click', () => { this.playEmote(em); this._emoteListEl.hidden = true; });
+      this._emoteListEl.appendChild(b);
+    }
+  }
+
+  playEmote(entry) {
+    if (!entry || !entry.moves) return;
+    this._emotePlayer = this._getEmotePlayer(entry.moves);
+    this._emoteStart = this.lua.now;
+    this._log('sys', 'Ты показываешь эмоцию: ' + (entry.emoji || '') + ' ' + entry.name);
+  }
+
+  /* текущая поза эмоции локального игрока */
+  _localPose() {
+    if (!this._emotePlayer) return null;
+    const el = this.lua.now - this._emoteStart;
+    if (el > this._emotePlayer.dur + 0.05) { this._emotePlayer = null; return null; }
+    return this._emotePlayer.poseAt(el);
+  }
+
+  _activeEmoteForPresence() {
+    if (!this._emotePlayer) return null;
+    const el = this.lua.now - this._emoteStart;
+    if (el > this._emotePlayer.dur) return null;
+    return { moves: this._emotePlayer.moves, t: Date.now() / 1000 };
   }
 
   _renderOutput() {
@@ -700,6 +755,15 @@ class GameRuntime {
   }
 
   async sendChat(text) {
+    /* команда эмоции: /e танец */
+    if (text.startsWith('/e ') || text === '/e') {
+      const q = text.slice(2).trim().toLowerCase();
+      const list = (typeof Shop !== 'undefined') ? Shop.ownedEmotes() : [];
+      const em = list.find(e => e.name.toLowerCase() === q || e.id === q || (e.emoji || '') === q);
+      if (em) { this.playEmote(em); return; }
+      this._log('warn', 'Эмоция не найдена: ' + text + '. Доступные: ' + list.map(e => e.name).join(', '));
+      return;
+    }
     this.chatLog.push({ name: this.player.name, text });
     this._renderChat();
     for (const pr of this.playerRefs) pr.chatSig.fire(text);
@@ -771,6 +835,7 @@ class GameRuntime {
         } else {
           if (p.pos) r.target.pos = { ...p.pos };
           if (p.yaw !== undefined) r.target.yaw = p.yaw;
+          r.emote = p.emote || null;
           r.lastSeen = now;
         }
       }
@@ -799,7 +864,8 @@ class GameRuntime {
         name: this.player.name, avatar: this.avatar,
         game: this.gid, status: 'playing',
         pos: { x: +this.player.body.pos.x.toFixed(1), y: +this.player.body.pos.y.toFixed(1), z: +this.player.body.pos.z.toFixed(1) },
-        yaw: +this.player.yaw.toFixed(2)
+        yaw: +this.player.yaw.toFixed(2),
+        emote: this._activeEmoteForPresence()
       });
     } catch (e) { }
   }
@@ -985,16 +1051,24 @@ class GameRuntime {
     /* аватар игрока */
     const myBoxes = buildAvatarBoxes(this.avatar, {
       pos: { x: b.pos.x, y: b.pos.y - b.size.y / 2, z: b.pos.z },
-      yaw: this.player.yaw, walk: this.player.moving, phase: this.player.walkPhase
+      yaw: this.player.yaw, walk: this.player.moving, phase: this.player.walkPhase,
+      pose: this._localPose()
     });
     items.push(...myBoxes);
     const headB = myBoxes.find(x => x.tag === 'head');
     /* удалённые игроки */
     for (const [uid, r] of this.remote) {
       if (r.game !== this.gid) continue;
+      let gPose = null;
+      if (r.emote && r.emote.moves) {
+        const ep = this._getEmotePlayer(r.emote.moves);
+        const el = Date.now() / 1000 - (r.emote.t || 0);
+        if (el >= 0 && el < ep.dur) gPose = ep.poseAt(el);
+      }
       const boxes = buildAvatarBoxes(r.avatar, {
         pos: { x: r.cur.pos.x, y: r.cur.pos.y - 2.5, z: r.cur.pos.z },
-        yaw: r.cur.yaw, walk: r.moving, phase: r.phase || 0, alpha: 0.95
+        yaw: r.cur.yaw, walk: gPose ? 0 : r.moving, phase: r.phase || 0, alpha: 0.95,
+        pose: gPose
       });
       items.push(...boxes);
       const hb = boxes.find(x => x.tag === 'head');
