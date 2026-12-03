@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fogblox — создавай игры!</title>
+  <meta name="description" content="Fogblox — платформа для создания игр: студия, физика, язык Luau, аватары и мультиплеер на сервере Fogblox.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='15' y='15' width='70' height='70' rx='10' fill='%234f7cff' transform='rotate(8 50 50)'/><text x='50' y='68' font-size='52' font-weight='bold' text-anchor='middle' fill='white' font-family='Arial'>F</text></svg>">
+  <link rel="stylesheet" href="assets/css/main.css">
+</head>
+<body>
+  <header id="nav" class="nav"></header>
+  <main id="app"></main>
+  <footer class="footer">
+    <span>FOGBLOX — играй. Создавай. Программируй.</span>
+    <span class="muted small">Движок: собственный 3D-рендер + физика + интерпретатор Luau · Сервер: Firebase RTDB</span>
+  </footer>
+
+  <script src="assets/js/util.js"></script>
+  <script src="assets/js/engine3d.js"></script>
+  <script src="assets/js/physics.js"></script>
+  <script src="assets/js/luau.js"></script>
+  <script src="assets/js/avatar.js"></script>
+  <script src="assets/js/firebase.js"></script>
+  <script src="assets/js/game.js"></script>
+  <script src="assets/js/studio.js"></script>
+  <script src="assets/js/app.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => App.boot());
+  </script>
+</body>
+</html>
