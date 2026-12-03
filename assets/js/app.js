@@ -20,9 +20,11 @@ const Profile = {
     p.name = spec.name || p.name || ('Игрок' + p.uid.slice(-4));
     U.store.set('profile', p);
     FirebaseServer.saveProfile(p.uid, { name: p.name, avatar: p.avatar, updated: Date.now() }).catch(() => { });
+    if (typeof Auth !== 'undefined' && Auth.current()) Auth.setAvatar(spec);
     updateNav();
   },
   displayName() {
+    if (typeof Auth !== 'undefined' && Auth.current()) return Auth.current().user;
     const p = this.load();
     return p.name || p.avatar.name || ('Игрок' + p.uid.slice(-4));
   }
@@ -60,6 +62,22 @@ function updateNav() {
     txt.textContent = 'Подключение…';
   }
   if (cnt) cnt.textContent = '👤 ' + FirebaseServer.players().length;
+  const acc = U.$('#nav-account');
+  if (acc) {
+    if (typeof Auth !== 'undefined' && Auth.isLoggedIn()) {
+      const a = Auth.current();
+      acc.innerHTML = `<span class="nav-bux" title="Твой FogBux">🪙 ${a.fogbux | 0}</span>
+        <span class="nav-user" title="Аккаунт">🧑 ${U.escapeHtml(a.user)}</span>
+        <button class="btn btn-small" id="nav-logout">Выйти</button>`;
+      U.$('#nav-logout', acc).addEventListener('click', () => {
+        Auth.logout();
+        toast('Вышел из аккаунта. До встречи! 👋');
+        location.hash = '#/';
+      });
+    } else {
+      acc.innerHTML = `<a class="btn btn-small btn-primary" href="#/login">Войти / Регистрация</a>`;
+    }
+  }
 }
 
 /* глобальный presence: мы всегда "на сайте" */
@@ -85,10 +103,12 @@ const App = {
   studio: null,
   game: null,
 
-  boot() {
+  async boot() {
     this._nav();
     window.addEventListener('hashchange', () => this.route());
     FirebaseServer.onStatus(() => updateNav());
+    if (typeof Auth !== 'undefined') Auth.onChange(() => updateNav());
+    if (typeof Auth !== 'undefined') await Auth.init();
     this.route();
     globalHeartbeat();
     _statusTimer = setInterval(globalHeartbeat, 2500);
@@ -121,9 +141,11 @@ const App = {
         <a href="#/" data-page="home">🏠 Главная</a>
         <a href="#/studio" data-page="studio">🛠 Студия</a>
         <a href="#/avatar" data-page="avatar">🧍 Аватар</a>
+        <a href="#/shop" data-page="shop">🛒 Магазин</a>
         <a href="#/help" data-page="help">❓ Помощь</a>
       </nav>
       <div class="nav-right">
+        <span id="nav-account" class="nav-account"></span>
         <span id="nav-count" class="nav-count" title="Игроков онлайн">👤 0</span>
         <span class="nav-status" title="Статус сервера Fogblox">
           <span id="nav-status-dot" class="status-dot wait"></span>
@@ -149,6 +171,12 @@ const App = {
     if (this.game && page !== 'play') { try { this.game.dispose(); } catch (e) { } this.game = null; }
     if (page === 'play' && this.game) return; /* не пересоздаём */
 
+    /* страницы, требующие аккаунта (как в Roblox) */
+    if (['studio', 'play', 'avatar', 'shop'].includes(page) && !(typeof Auth !== 'undefined' && Auth.isLoggedIn())) {
+      location.hash = '#/login?next=' + encodeURIComponent(location.hash);
+      return;
+    }
+
     this.page = page;
     document.body.classList.toggle('no-footer', page === 'studio' || page === 'play');
     for (const a of U.$$('#nav .nav-links a')) a.classList.toggle('active', a.dataset.page === page);
@@ -159,6 +187,8 @@ const App = {
     if (page === 'home') this.pageHome(app);
     else if (page === 'studio') this.pageStudio(app);
     else if (page === 'avatar') this.pageAvatar(app);
+    else if (page === 'shop') this.pageShop(app);
+    else if (page === 'login') this.pageLogin(app, query);
     else if (page === 'help') this.pageHelp(app);
     else if (page === 'play') this.pagePlay(app, query);
     else this.pageHome(app);
@@ -185,6 +215,7 @@ const App = {
         <div class="panel server-panel">
           <div class="panel-title">🌍 Сервер Fogblox</div>
           <div id="server-status" class="muted">Подключение к серверу…</div>
+          <button class="btn" id="home-gift" style="width:100%;margin-top:8px">🎁 Ежедневный подарок (+100 🪙)</button>
           <div class="panel-title" style="margin-top:10px">Игроки онлайн</div>
           <div id="server-players" class="muted small">…</div>
         </div>
@@ -197,6 +228,11 @@ const App = {
     this._renderServerCard();
     this._serverTimer = setInterval(() => this._renderServerCard(), 3000);
     this._renderGames(app);
+    U.$('#home-gift', app).addEventListener('click', () => {
+      const r = Auth.dailyGift();
+      toast(r.msg);
+      updateNav();
+    });
   },
 
   _renderServerCard() {
@@ -327,6 +363,363 @@ const App = {
     start();
   },
 
+  /* ---------------- Вход / Регистрация ---------------- */
+  pageLogin(app, query) {
+    const holder = U.el('div', { class: 'page' });
+    app.appendChild(holder);
+    holder.innerHTML = `
+      <div class="login-wrap">
+        <div class="login-hero">
+          <div class="big-cube small-cube"><span>F</span></div>
+          <h1>FOGBLOX</h1>
+          <p class="muted">Аккаунт игрока — как в Roblox: строй, играй, покупай!</p>
+        </div>
+        <div class="panel login-card">
+          <div class="login-tabs">
+            <button class="tab active" data-t="login">Вход</button>
+            <button class="tab" data-t="reg">Регистрация</button>
+          </div>
+          <label class="field"><span>Имя игрока</span><input id="lg-user" type="text" maxlength="20" placeholder="например: fog_builder" autocomplete="username"></label>
+          <label class="field"><span>Пароль</span><input id="lg-pass" type="password" maxlength="60" autocomplete="current-password"></label>
+          <div id="lg-err" class="login-err"></div>
+          <button class="btn btn-primary btn-big" id="lg-go" style="width:100%">Войти</button>
+          <div class="muted small" style="margin-top:10px">🎁 При регистрации дают <b>400 FogBux</b> на первые покупки в магазине!</div>
+        </div>
+      </div>`;
+    let mode = 'login';
+    const err = U.$('#lg-err', holder);
+    const go = U.$('#lg-go', holder);
+    const setMode = (m) => {
+      mode = m;
+      for (const t of U.$$('.tab', holder)) t.classList.toggle('active', t.dataset.t === m);
+      go.textContent = m === 'login' ? 'Войти' : 'Зарегистрироваться 🎉';
+      err.textContent = '';
+    };
+    for (const t of U.$$('.tab', holder)) t.addEventListener('click', () => setMode(t.dataset.t));
+    const submit = async () => {
+      err.textContent = '';
+      go.disabled = true;
+      try {
+        const u = U.$('#lg-user', holder).value;
+        const p = U.$('#lg-pass', holder).value;
+        if (mode === 'login') await Auth.login(u, p);
+        else await Auth.register(u, p);
+        toast(mode === 'login'
+          ? 'С возвращением, ' + Auth.current().user + '! 👋'
+          : '🎉 Аккаунт создан! Тебе начислено 400 FogBux!');
+        updateNav();
+        const next = query.next ? decodeURIComponent(query.next) : '#/';
+        location.hash = next.startsWith('#') ? next : '#/' + next;
+      } catch (e) {
+        err.textContent = e.message || String(e);
+      } finally {
+        go.disabled = false;
+      }
+    };
+    go.addEventListener('click', submit);
+    for (const inp of U.$$('#lg-user,#lg-pass', holder)) {
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    }
+    U.$('#lg-user', holder).focus();
+  },
+
+  /* ---------------- Магазин ---------------- */
+  pageShop(app) {
+    const holder = U.el('div', { class: 'page shop-page' });
+    app.appendChild(holder);
+    let tab = 'catalog', cat = 'all';
+    const render = () => {
+      holder.innerHTML = `
+        <div class="shop-head">
+          <h1>🛒 Магазин Fogblox</h1>
+          <div class="shop-bux">🪙 <b>${Auth.current().fogbux | 0}</b> FogBux</div>
+        </div>
+        <div class="shop-tabs">
+          <button class="tab ${tab === 'catalog' ? 'active' : ''}" data-t="catalog">Каталог</button>
+          <button class="tab ${tab === 'inv' ? 'active' : ''}" data-t="inv">Мои вещи</button>
+          <button class="tab ${tab === 'market' ? 'active' : ''}" data-t="market">Рынок игроков</button>
+          <button class="tab ${tab === 'creator' ? 'active' : ''}" data-t="creator">🎨 Творец</button>
+        </div>
+        <div id="shop-body"></div>`;
+      for (const t of U.$$('.tab', holder)) t.addEventListener('click', () => { tab = t.dataset.t; render(); });
+      const body = U.$('#shop-body', holder);
+      if (tab === 'catalog') this._shopCatalog(body, cat, (c) => { cat = c; render(); });
+      else if (tab === 'inv') this._shopInv(body, render);
+      else if (tab === 'market') this._shopMarket(body, render);
+      else this._shopCreator(body, render);
+    };
+    render();
+  },
+
+  _shopCatalog(body, cat, setCat) {
+    const cats = [['all', 'Всё'], ['face', 'Лица'], ['accessory', 'Аксессуары'], ['emote', 'Эмоции']];
+    body.innerHTML = `
+      <div class="shop-cats">${cats.map(([id, nm]) =>
+        `<button class="chip ${cat === id ? 'active' : ''}" data-c="${id}">${nm}</button>`).join('')}</div>
+      <div class="shop-grid"></div>`;
+    for (const c of U.$$('.chip', body)) c.addEventListener('click', () => setCat(c.dataset.c));
+    const grid = U.$('.shop-grid', body);
+    const items = CATALOG.filter(i => cat === 'all' || i.type === cat);
+    for (const it of items) {
+      const owned = Shop.owns(it.id);
+      const card = U.el('div', { class: 'shop-card' + (owned ? ' owned' : '') });
+      card.innerHTML = `
+        <div class="shop-icon">${it.emoji}</div>
+        <div class="shop-name">${U.escapeHtml(it.name)}</div>
+        <div class="muted small">${U.escapeHtml(it.desc || '')}</div>
+        <div class="shop-price">🪙 ${it.price}</div>
+        <button class="btn btn-small ${owned ? '' : 'btn-play'}" ${owned ? 'disabled' : ''}>${owned ? '✅ Куплено' : 'Купить'}</button>`;
+      const btn = card.querySelector('button');
+      btn.addEventListener('click', async () => {
+        const r = await Shop.buy(it.id);
+        toast(r.msg);
+        if (r.ok) {
+          btn.disabled = true;
+          btn.textContent = '✅ Куплено';
+          card.classList.add('owned');
+          const bux = U.$('.shop-bux b');
+          if (bux) bux.textContent = Auth.current().fogbux | 0;
+          updateNav();
+        }
+      });
+      grid.appendChild(card);
+    }
+  },
+
+  _shopInv(body, render) {
+    const spec = avatarMigrate(Profile.load().avatar);
+    const faces = Shop.ownedFaces();
+    const accs = Shop.ownedAccessories();
+    const emos = Shop.ownedEmotes();
+    body.innerHTML = `
+      <div class="inv-cols">
+        <div class="panel">
+          <div class="panel-title">😎 Лица (${faces.length})</div>
+          ${faces.map(f => `<label class="field row"><input type="radio" name="inv-face" value="${f}" ${spec.face === f ? 'checked' : ''}><span>${f}</span></label>`).join('') || '<div class="muted small">Купи лица в каталоге</div>'}
+        </div>
+        <div class="panel">
+          <div class="panel-title">🎩 Аксессуары — надеть/снять</div>
+          ${accs.map(it => {
+            const on = (spec.accessories || []).some(a => a.uid === it.uid);
+            return `<label class="field row"><input type="checkbox" data-uid="${it.uid}" ${on ? 'checked' : ''}><span>${it.emoji || '🎩'} ${U.escapeHtml(it.name)}</span></label>`;
+          }).join('') || '<div class="muted small">Нет аксессуаров — загляни в каталог или в Творец!</div>'}
+        </div>
+        <div class="panel">
+          <div class="panel-title">🕺 Эмоции (${emos.length})</div>
+          <div class="muted small">В игре нажми «🕺 Эмоции» или напиши в чат <code>/e имя</code>:</div>
+          <div class="emote-chips">${emos.map(e => `<span class="emote-chip">${e.emoji} ${U.escapeHtml(e.name)}</span>`).join(' ')}</div>
+        </div>
+      </div>`;
+    for (const r of U.$$('input[name=inv-face]', body)) {
+      r.addEventListener('change', () => {
+        const sp = avatarMigrate(Profile.load().avatar);
+        sp.face = r.value;
+        U.store.set('avatar', sp);
+        Profile.saveAvatar(sp);
+        toast('Лицо изменено!');
+      });
+    }
+    for (const cb of U.$$('input[type=checkbox][data-uid]', body)) {
+      cb.addEventListener('change', () => {
+        const sp = avatarMigrate(Profile.load().avatar);
+        sp.accessories = sp.accessories || [];
+        const uid = cb.dataset.uid;
+        if (cb.checked) {
+          if (sp.accessories.length >= 4) { cb.checked = false; toast('Максимум 4 аксессуара!'); return; }
+          const it = accs.find(a => a.uid === uid);
+          sp.accessories.push({ uid, shape: it.shape, color: it.color, scale: it.scale || 1 });
+        } else {
+          sp.accessories = sp.accessories.filter(a => a.uid !== uid);
+        }
+        U.store.set('avatar', sp);
+        Profile.saveAvatar(sp);
+        toast('Аватар обновлён!');
+      });
+    }
+  },
+
+  async _shopMarket(body, render) {
+    body.innerHTML = '<div class="muted">Загрузка рынка…</div>';
+    const list = await Shop.listMarket();
+    body.innerHTML = '';
+    if (!list.length) {
+      body.innerHTML = '<div class="panel muted">На рынке пока пусто. Создай аксессуар или эмоцию в разделе <b>🎨 Творец</b> и выложи на продажу!</div>';
+      return;
+    }
+    const grid = U.el('div', { class: 'shop-grid' });
+    for (const it of list) {
+      const card = U.el('div', { class: 'shop-card' });
+      const emoji = it.type === 'accessory' ? ((AVATAR_SHAPES[it.data && it.data.shape] || {}).emoji || '🎩') : '🕺';
+      card.innerHTML = `
+        <div class="shop-icon">${emoji}</div>
+        <div class="shop-name">${U.escapeHtml(it.name)}</div>
+        <div class="muted small">от ${U.escapeHtml(it.author)}</div>
+        <div class="shop-price">🪙 ${it.price}</div>
+        <button class="btn btn-small btn-play">Купить</button>`;
+      card.querySelector('button').addEventListener('click', async () => {
+        const r = await Shop.buyMarket(it.id, it);
+        toast(r.msg);
+        render();
+      });
+      grid.appendChild(card);
+    }
+    body.appendChild(grid);
+  },
+
+  _shopCreator(body, render) {
+    body.innerHTML = `
+      <div class="creator-cols">
+        <div class="panel">
+          <div class="panel-title">🎩 Мастер аксессуаров</div>
+          <canvas id="cr-acc-canvas" class="creator-canvas"></canvas>
+          <label class="field"><span>Форма</span><select id="cr-shape">${Object.keys(AVATAR_SHAPES).map(k => `<option value="${k}">${AVATAR_SHAPES[k].emoji} ${AVATAR_SHAPES[k].name}</option>`).join('')}</select></label>
+          <div class="color-row"><span>Цвет</span><input type="color" id="cr-color" value="#4f7cff"></div>
+          <label class="field"><span>Размер: <b id="cr-scale-v">1</b></span><input type="range" id="cr-scale" min="0.6" max="1.8" step="0.1" value="1"></label>
+          <label class="field"><span>Название</span><input type="text" id="cr-name" maxlength="24" placeholder="Мой шлем"></label>
+          <label class="field"><span>Цена на рынке 🪙</span><input type="number" id="cr-price" min="0" max="1000" value="50"></label>
+          <div class="btn-row">
+            <button class="btn" id="cr-save">💾 В мои вещи</button>
+            <button class="btn btn-primary" id="cr-sell">🌍 Выложить на рынок</button>
+          </div>
+          <div id="cr-msg" class="muted small"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">🕺 Мастер эмоций</div>
+          <canvas id="cr-em-canvas" class="creator-canvas"></canvas>
+          <div class="muted small">Кликай движения — собери свою эмоцию из шагов:</div>
+          <div class="emote-chips" id="cr-palette"></div>
+          <div class="muted small" style="margin-top:8px">Твоя последовательность:</div>
+          <div class="emote-chips" id="cr-seq"></div>
+          <div class="btn-row">
+            <button class="btn" id="cr-preview">▶ Показать</button>
+            <button class="btn" id="cr-clear">✖ Очистить</button>
+          </div>
+          <label class="field"><span>Название</span><input type="text" id="cr-em-name" maxlength="24" placeholder="Моя танцевальная фишка"></label>
+          <label class="field"><span>Цена на рынке 🪙</span><input type="number" id="cr-em-price" min="0" max="1000" value="80"></label>
+          <div class="btn-row">
+            <button class="btn" id="cr-em-save">💾 В мои вещи</button>
+            <button class="btn btn-primary" id="cr-em-sell">🌍 Выложить на рынок</button>
+          </div>
+          <div id="cr-em-msg" class="muted small"></div>
+        </div>
+      </div>`;
+
+    /* --- аксессуар: превью --- */
+    const accCanvas = U.$('#cr-acc-canvas', body);
+    const actx = accCanvas.getContext('2d');
+    const acam = new Camera3D({ yaw: 0.5, pitch: 0.2, dist: 13, target: { x: 0, y: 3, z: 0 } });
+    const accState = { shape: 'cap', color: '#4f7cff', scale: 1 };
+    U.$('#cr-shape', body).addEventListener('change', e => { accState.shape = e.target.value; });
+    U.$('#cr-color', body).addEventListener('input', e => { accState.color = e.target.value; });
+    U.$('#cr-scale', body).addEventListener('input', e => {
+      accState.scale = parseFloat(e.target.value);
+      U.$('#cr-scale-v', body).textContent = accState.scale;
+    });
+
+    /* --- эмоция: палитра и последовательность --- */
+    const seq = [];
+    const pal = U.$('#cr-palette', body);
+    for (const m in EMOTE_MOVES) {
+      const b = U.el('button', { class: 'emote-chip', text: EMOTE_MOVES[m].emoji + ' ' + EMOTE_MOVES[m].name });
+      b.addEventListener('click', () => { seq.push(m); renderSeq(); });
+      pal.appendChild(b);
+    }
+    function renderSeq() {
+      const el = U.$('#cr-seq', body);
+      el.innerHTML = seq.length ? '' : '<span class="muted small">пусто…</span>';
+      seq.forEach((m, i) => {
+        const c = U.el('span', { class: 'emote-chip seq', text: EMOTE_MOVES[m].emoji + ' ✕' });
+        c.title = 'убрать';
+        c.addEventListener('click', () => { seq.splice(i, 1); renderSeq(); });
+        el.appendChild(c);
+      });
+    }
+    renderSeq();
+
+    const emCanvas = U.$('#cr-em-canvas', body);
+    const emctx = emCanvas.getContext('2d');
+    const emcam = new Camera3D({ yaw: 0.5, pitch: 0.2, dist: 13, target: { x: 0, y: 3, z: 0 } });
+    let previewPlayer = null, previewStart = 0;
+    U.$('#cr-preview', body).addEventListener('click', () => {
+      if (!seq.length) { U.$('#cr-em-msg', body).textContent = 'Добавь движения!'; return; }
+      previewPlayer = new EmotePlayer(seq);
+      previewStart = performance.now() / 1000;
+    });
+    U.$('#cr-clear', body).addEventListener('click', () => { seq.length = 0; renderSeq(); });
+
+    /* рендер превью */
+    let last = performance.now();
+    const frame = (now) => {
+      if (!document.body.contains(accCanvas)) return;
+      const dt = (now - last) / 1000; last = now;
+      for (const [cv, cx, cm, pose] of [
+        [accCanvas, actx, acam, null],
+        [emCanvas, emctx, emcam, previewPlayer ? previewPlayer.poseAt(now / 1000 - previewStart) : null]
+      ]) {
+        const rect = cv.parentElement.getBoundingClientRect();
+        const W = Math.max(180, rect.width - 32), H = 220;
+        if (cv.width !== Math.round(W * devicePixelRatio)) {
+          cv.width = Math.round(W * devicePixelRatio); cv.height = Math.round(H * devicePixelRatio);
+          cv.style.width = W + 'px'; cv.style.height = H + 'px';
+        }
+        cx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+        cm.yaw += dt * 0.4;
+        const av = avatarMigrate(Profile.load().avatar);
+        const boxes = buildAvatarBoxes(av, {
+          pos: { x: 0, y: 0, z: 0 }, yaw: cm.yaw + Math.PI, walk: 0.3, phase: now / 220, pose,
+          extraAcc: cv === accCanvas ? { shape: accState.shape, color: accState.color, scale: accState.scale } : null
+        });
+        Engine3D.render(cx, W, H, cm, boxes, {});
+        const head = boxes.find(b => b.tag === 'head');
+        if (head) drawAvatarFace(cx, W, H, cm, head.box, cm.yaw + Math.PI, av.face || 'smile', 1);
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+
+    /* сохранение / продажа */
+    U.$('#cr-save', body).addEventListener('click', () => {
+      const name = U.$('#cr-name', body).value.trim() || 'Мой аксессуар';
+      Auth.addCustomAccessory({ uid: 'my_' + Date.now().toString(36), name, shape: accState.shape, color: accState.color, scale: accState.scale });
+      U.$('#cr-msg', body).textContent = '✅ Аксессуар сохранён — надень его в «Мои вещи» или в разделе Аватар!';
+      toast('Аксессуар добавлен в твои вещи!');
+    });
+    U.$('#cr-sell', body).addEventListener('click', async () => {
+      const name = U.$('#cr-name', body).value.trim();
+      if (!name) { U.$('#cr-msg', body).textContent = 'Дай аксессуару название!'; return; }
+      const price = U.clamp(parseInt(U.$('#cr-price', body).value) || 0, 0, 1000);
+      try {
+        U.$('#cr-msg', body).textContent = 'Публикую…';
+        await Shop.publishMarket({ type: 'accessory', name, price, data: { shape: accState.shape, color: accState.color, scale: accState.scale } });
+        U.$('#cr-msg', body).textContent = '🌍 Аксессуар на рынке! Игроки могут купить его за ' + price + ' 🪙';
+        toast('Создание выложено на рынок!');
+      } catch (e) {
+        U.$('#cr-msg', body).textContent = '⚠️ Не выложилось: ' + (FirebaseServer.lastError || e.message);
+      }
+    });
+    U.$('#cr-em-save', body).addEventListener('click', () => {
+      if (!seq.length) { U.$('#cr-em-msg', body).textContent = 'Сначала собери последовательность!'; return; }
+      const name = U.$('#cr-em-name', body).value.trim() || 'Моя эмоция';
+      Auth.addCustomEmote({ id: 'my_' + Date.now().toString(36), name, emoji: EMOTE_MOVES[seq[0]].emoji, moves: seq.slice() });
+      U.$('#cr-em-msg', body).textContent = '✅ Эмоция сохранена — покажи её в игре кнопкой «🕺 Эмоции»!';
+      toast('Эмоция добавлена в твои вещи!');
+    });
+    U.$('#cr-em-sell', body).addEventListener('click', async () => {
+      if (!seq.length) { U.$('#cr-em-msg', body).textContent = 'Сначала собери последовательность!'; return; }
+      const name = U.$('#cr-em-name', body).value.trim();
+      if (!name) { U.$('#cr-em-msg', body).textContent = 'Дай эмоции название!'; return; }
+      const price = U.clamp(parseInt(U.$('#cr-em-price', body).value) || 0, 0, 1000);
+      try {
+        U.$('#cr-em-msg', body).textContent = 'Публикую…';
+        await Shop.publishMarket({ type: 'emote', name, price, data: { name, emoji: EMOTE_MOVES[seq[0]].emoji, moves: seq.slice() } });
+        U.$('#cr-em-msg', body).textContent = '🌍 Эмоция на рынке!';
+        toast('Эмоция выложена на рынок!');
+      } catch (e) {
+        U.$('#cr-em-msg', body).textContent = '⚠️ Не выложилось: ' + (FirebaseServer.lastError || e.message);
+      }
+    });
+  },
+
   /* ---------------- Помощь ---------------- */
   pageHelp(app) {
     app.appendChild(U.el('div', { class: 'page help-page', html: HELP_HTML }));
@@ -345,8 +738,11 @@ const HELP_HTML = `
   <div class="help-toc panel">
     <b>Содержание:</b>
     <a href="#h-start">Быстрый старт</a> ·
+    <a href="#h-account">Аккаунт и FogBux</a> ·
     <a href="#h-studio">Студия</a> ·
     <a href="#h-avatar">Аватар</a> ·
+    <a href="#h-shop">Магазин и рынок</a> ·
+    <a href="#h-emotes">Эмоции и творец</a> ·
     <a href="#h-luau">Язык Luau</a> ·
     <a href="#h-api">API игры</a> ·
     <a href="#h-server">Сервер</a> ·
@@ -362,6 +758,17 @@ const HELP_HTML = `
       <li>Нажми <b>▶ Играть</b> — ходи на <b>WASD</b>, прыгай на <b>Пробел</b>.</li>
       <li>Понравилось? <b>💾 Сохранить</b> — игра останется в браузере, <b>🌍 Опубликовать</b> — игра появится у всех на сервере Fogblox.</li>
     </ol>
+  </div>
+
+  <div class="panel help-sec" id="h-account">
+    <h2>👤 Аккаунт и FogBux</h2>
+    <p>Как в Roblox, в Fogblox есть аккаунты: нажми <b>«Войти / Регистрация»</b> в шапке сайта.</p>
+    <ul>
+      <li><b>Регистрация</b>: имя (3–20 символов) и пароль. При регистрации сразу дают <b>400 FogBux</b> 🪙 — внутришняя валюта Fogblox.</li>
+      <li><b>FogBux</b> тратятся в магазине на лица, аксессуары и эмоции. Ещё FogBux дают <b>ежедневные подарки</b> (+100 раз в сутки, кнопка на главной) и продажа своих созданий на рынке.</li>
+      <li>Студия, игра, аватар и магазин доступны только залогиненным игрокам.</li>
+      <li class="muted small">Пароли хэшируются в браузере (SHA-256) и хранятся в базе как в демо-платформе. Не используй пароли от важных сервисов!</li>
+    </ul>
   </div>
 
   <div class="panel help-sec" id="h-studio">
@@ -384,7 +791,26 @@ const HELP_HTML = `
 
   <div class="panel help-sec" id="h-avatar">
     <h2>🧍 Аватар</h2>
-    <p>В разделе <a href="#/avatar">Аватар</a> настрои внешнего своего персонажа: цвет кожи, футболки, штанов, лицо и шапку. Аватар видят другие игроки на сервере и его используют все твои игры. Нажми <b>💾 Сохранить аватар</b>, чтобы он сохранился в профиль.</p>
+    <p>В разделе <a href="#/avatar">Аватар</a> настрои внешнего своего персонажа: цвет кожи, футболки, штанов, лицо и аксессуары (до 4 штук). Аватар видят другие игроки на сервере, и его используют все твои игры. Купленные в магазине предметы появляются здесь. Нажми <b>💾 Сохранить аватар</b>, чтобы он сохранился в профиль и аккаунт.</p>
+  </div>
+
+  <div class="panel help-sec" id="h-shop">
+    <h2>🛒 Магазин и рынок</h2>
+    <p>В разделе <b>«🛒 Магазин»</b> четыре вкладки:</p>
+    <ul>
+      <li><b>Каталог</b> — лица, аксессуары и эмоции за FogBux. Купил — предмет появился в «Мои вещи».</li>
+      <li><b>Мои вещи</b> — всё купленное и созданное: лица выбираются одним кликом, аксессуары надеваются/снимаются (до 4 одновременно).</li>
+      <li><b>Рынок игроков</b> — создания других игроков (аксессуары и эмоции), которые они выложили за FogBux. Покупка сразу попадает в твои вещи, автору начисляется цена.</li>
+      <li><b>🎨 Творец</b> — мастерская своих созданий (см. ниже).</li>
+    </ul>
+  </div>
+
+  <div class="panel help-sec" id="h-emotes">
+    <h2>🕺 Эмоции и Творец</h2>
+    <p><b>Эмоции в игре:</b> нажми кнопку <b>«🕺 Эмоции»</b> возле чата или напиши в чат <code>/e танец</code>. Эмоция показывается тебе и другим игрокам на сервере.</p>
+    <p><b>Мастер аксессуаров</b> (вкладка «Творец»): выбери форму (кепка, корона, нимб, шлем викинга…), цвет и размер — и сохрани аксессуар себе или <b>выложи на рынок</b> за свою цену в FogBux.</p>
+    <p><b>Мастер эмоций:</b> кликай движения из палитры (помах, танец, вертушка…), собери последовательность, назови её — и покажи в превью. Готовую эмоцию можно оставить себе или продать на рынке.</p>
+    <p><b>Выкладывать игры:</b> в студии кнопка <b>«🌍 Опубликовать»</b> отправляет игру на сервер Fogblox — её увидят все игроки и смогут играть.</p>
   </div>
 
   <div class="panel help-sec" id="h-luau">

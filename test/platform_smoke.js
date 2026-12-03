@@ -48,10 +48,10 @@ window.scrollTo = () => {};
 window.matchMedia = window.matchMedia || (() => ({ matches: false, addListener() { }, removeListener() { } }));
 
 /* грузим скрипты одним скриптом (общая лексическая область, как <script> в браузере) */
-const files = ['util.js', 'engine3d.js', 'physics.js', 'luau.js', 'avatar.js', 'firebase.js', 'game.js', 'studio.js', 'app.js'];
+const files = ['util.js', 'engine3d.js', 'physics.js', 'luau.js', 'avatar.js', 'shop.js', 'firebase.js', 'auth.js', 'game.js', 'studio.js', 'app.js'];
 let bundle = '';
 for (const f of files) bundle += fs.readFileSync(path.join(ROOT, 'assets/js', f), 'utf8') + '\n';
-bundle += '\nwindow.__fb = { App: App, GameData: GameData, StudioState: StudioState, FirebaseServer: FirebaseServer, LuauLib: LuauLib };\n';
+bundle += '\nwindow.__fb = { App: App, GameData: GameData, StudioState: StudioState, FirebaseServer: FirebaseServer, LuauLib: LuauLib, Auth: Auth, Shop: Shop, EmotePlayer: EmotePlayer, EMOTE_MOVES: EMOTE_MOVES };\n';
 try {
   window.eval(bundle);
   window.eval('window.__fb.App.boot()');
@@ -72,7 +72,43 @@ function assert(name, cond, extra) {
   assert('hero на главной', !!window.document.querySelector('.hero h1'));
   assert('карточка сервера', !!window.document.querySelector('#server-status'));
 
-  /* студия */
+  /* гейтинг: без аккаунта студия не открывается */
+  window.location.hash = '#/studio';
+  await new Promise(r => setTimeout(r, 200));
+  assert('гейтинг: редирект на вход', window.location.hash.startsWith('#/login'), window.location.hash);
+  assert('страница входа отрисована', !!window.document.querySelector('.login-card'));
+
+  /* регистрация */
+  const Auth = window.__fb.Auth, Shop = window.__fb.Shop;
+  let regErr = null;
+  try { await Auth.register('testuser', 'pass123'); } catch (e) { regErr = e.message; }
+  assert('регистрация работает', !regErr && Auth.isLoggedIn(), regErr);
+  assert('старт: 400 FogBux', Auth.current() && Auth.current().fogbux === 400, Auth.current() && Auth.current().fogbux);
+
+  /* покупки */
+  const buy1 = await Shop.buy('acc_cap');
+  assert('покупка аксессуара', buy1.ok && Auth.current().fogbux === 350, buy1.msg + ' / ' + (Auth.current() && Auth.current().fogbux));
+  const buy2 = await Shop.buy('face_cool');
+  assert('покупка лица', buy2.ok && Auth.current().fogbux === 200, buy2.msg);
+  const buy3 = await Shop.buy('acc_cap');
+  assert('повторная покупка блокируется', !buy3.ok, buy3.msg);
+  assert('лицо в инвентаре', Shop.ownedFaces().includes('cool'), Shop.ownedFaces());
+  assert('аксессуар в инвентаре', Shop.ownedAccessories().some(a => a.uid === 'acc_cap'));
+  assert('эмоция wave бесплатна', Shop.ownedEmotes().some(e => e.id === 'wave'));
+
+  /* ежедневный подарок */
+  const g1 = Auth.dailyGift();
+  assert('ежедневный подарок +100', g1.ok && Auth.current().fogbux === 300, g1.msg + ' / ' + Auth.current().fogbux);
+  const g2 = Auth.dailyGift();
+  assert('повторный подарок блокируется', !g2.ok, g2.msg);
+
+  /* эмоции: позы */
+  const ep = new window.__fb.EmotePlayer(['wave', 'dance']);
+  const pose = ep.poseAt(0.4);
+  assert('эмоция даёт позу', pose && pose.armR && pose.armR.dy > 0, JSON.stringify(pose));
+  assert('эмоция заканчивается', ep.poseAt(ep.dur + 1) === null);
+
+  /* студия (уже залогинены) */
   window.location.hash = '#/studio';
   await new Promise(r => setTimeout(r, 250));
   assert('студия смонтирована', !!window.document.querySelector('.studio'));
@@ -88,11 +124,26 @@ function assert(name, cond, extra) {
   await new Promise(r => setTimeout(r, 250));
   assert('страница аватара', !!window.document.querySelector('.avatar-grid'));
 
+  /* магазин */
+  window.location.hash = '#/shop';
+  await new Promise(r => setTimeout(r, 250));
+  assert('страница магазина', !!window.document.querySelector('.shop-page'));
+  assert('каталог с карточками', window.document.querySelectorAll('.shop-card').length > 5);
+  assert('баланс виден', /300/.test(window.document.querySelector('.shop-bux').textContent), window.document.querySelector('.shop-bux').textContent);
+
+  /* творец */
+  const creatorTab = [...window.document.querySelectorAll('.shop-tabs .tab')].find(t => t.dataset.t === 'creator');
+  creatorTab.click();
+  await new Promise(r => setTimeout(r, 200));
+  assert('мастер аксессуаров', !!window.document.querySelector('#cr-shape'));
+  assert('мастер эмоций', !!window.document.querySelector('#cr-palette'));
+
   /* помощь */
   window.location.hash = '#/help';
   await new Promise(r => setTimeout(r, 150));
   assert('страница помощи', !!window.document.querySelector('.help-wrap'));
   assert('пример кода в помощи', !!window.document.querySelector('.help-code'));
+  assert('помощь: раздел про FogBux', !!window.document.querySelector('#h-account'));
 
   /* игра (локальный плейтест из студии) */
   window.location.hash = '#/play?local=1';

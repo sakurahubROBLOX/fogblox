@@ -412,3 +412,82 @@ body.no-footer { overflow: hidden; }
   .hero h1 { font-size: 44px; }
   .nav-status #nav-status-text { display: none; }
 }
+/* ============================================================
+   АККАУНТЫ / МАГАЗИН / ЭМОЦИИ
+   ============================================================ */
+.nav-account { display: flex; align-items: center; gap: 8px; }
+.nav-bux {
+  background: linear-gradient(135deg, #f7d774, #e8a33b);
+  color: #4a3208; font-weight: 900; font-size: 13px;
+  padding: 5px 10px; border-radius: 999px;
+}
+.nav-user { font-weight: 700; font-size: 13.5px; color: var(--text); }
+
+/* --- вход / регистрация --- */
+.login-wrap { max-width: 430px; margin: 40px auto; }
+.login-hero { text-align: center; margin-bottom: 18px; }
+.small-cube { width: 64px; height: 64px; font-size: 36px; border-radius: 14px; margin-bottom: 10px; }
+.login-hero h1 {
+  margin: 0; font-size: 40px; font-weight: 900; letter-spacing: 2px;
+  background: linear-gradient(90deg, #fff 30%, var(--accent2) 70%, #8a5cff);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.login-card { padding: 20px; }
+.login-tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+.login-tabs .tab {
+  flex: 1; padding: 9px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--panel2); color: var(--muted); font-weight: 800; cursor: pointer;
+}
+.login-tabs .tab.active { background: rgba(79,124,255,.2); color: #fff; border-color: var(--accent); }
+.login-err { color: #ff8080; font-size: 13px; min-height: 18px; margin-bottom: 8px; font-weight: 600; }
+
+/* --- магазин --- */
+.shop-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.shop-head h1 { margin: 4px 0 12px; font-size: 30px; }
+.shop-bux {
+  background: linear-gradient(135deg, #f7d774, #e8a33b); color: #4a3208;
+  font-size: 17px; padding: 9px 18px; border-radius: 999px; font-weight: 800;
+}
+.shop-tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.shop-tabs .tab {
+  padding: 9px 16px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--panel2); color: var(--muted); font-weight: 800; cursor: pointer; font-size: 14px;
+}
+.shop-tabs .tab.active { background: rgba(79,124,255,.2); color: #fff; border-color: var(--accent); }
+.shop-cats { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.shop-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start;
+  transition: transform .12s, border-color .15s;
+}
+.shop-card:hover { transform: translateY(-3px); border-color: var(--accent); }
+.shop-card.owned { border-color: rgba(34,197,94,.5); }
+.shop-icon { font-size: 40px; line-height: 1; }
+.shop-name { font-weight: 800; font-size: 14.5px; }
+.shop-price { font-weight: 900; color: #f7d774; font-size: 15px; }
+.shop-card .btn { width: 100%; margin-top: auto; }
+
+.inv-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.emote-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.emote-chip {
+  background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+  border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.emote-chip:hover { border-color: var(--accent); }
+.emote-chip.seq { border-color: var(--yellow); }
+
+/* --- эмоции в игре --- */
+.game-emote-row { position: relative; margin-bottom: 7px; }
+.emote-list {
+  position: absolute; bottom: 34px; left: 0; width: 250px; max-height: 220px; overflow-y: auto;
+  background: rgba(16,19,28,.96); border: 1px solid var(--border); border-radius: 12px;
+  padding: 8px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 5;
+}
+
+/* --- творец --- */
+.creator-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.creator-canvas {
+  width: 100%; height: 220px; display: block; border-radius: 10px;
+  background: linear-gradient(#232838, #171b26); margin-bottom: 10px;
+}
