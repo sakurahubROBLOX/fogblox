@@ -1,0 +1,13 @@
+{
+  "name": "fogblox",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Fogblox — платформа для создания игр: студия, физика, интерпретатор Luau, аватары и сервер на Firebase RTDB",
+  "scripts": {
+    "start": "python3 -m http.server 8000 --bind 0.0.0.0",
+    "test": "node test/luau_test.js && node test/platform_smoke.js"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
+}
